@@ -333,7 +333,7 @@ async function enter(phrase){
  connNote = ''; connErr = false; CFG_EXISTS = true;
  state = {...defaultConfig(), irCalls:[], eps:[]};
  PHRASE = phrase; ROOM = await roomOf(phrase);
- try { localStorage.setItem(PKEY, phrase); } catch(e){}
+ // 合言葉はこの端末に保存しない(ページを開くたびに入力してもらう)
  MODE = 'shared'; subscribe(); render();
 }
 async function gateEnter(){
@@ -348,6 +348,8 @@ function leave(){
 }
 
 async function initStore(){
+ // 以前の版がこの端末に保存した合言葉は読み込まずに削除する
+ try { localStorage.removeItem(PKEY); } catch(e){}
  if(!CONFIGURED || !window.firebase){
   MODE = 'local'; state = loadLocal(); render();
   window.addEventListener('storage', e => { if(e.key===STORE_KEY){ state = loadLocal(); scheduleRender(); } });
@@ -359,8 +361,7 @@ async function initStore(){
  let fromUrl = '';
  const m = location.hash.match(/[#&]k=([^&]+)/);
  if(m){ try { fromUrl = decodeURIComponent(m[1]); } catch(e){} history.replaceState(null, '', location.pathname + location.search); }
- let saved = ''; try { saved = localStorage.getItem(PKEY) || ''; } catch(e){}
- const p = fromUrl || saved;
+ const p = fromUrl;
  if(p.length >= 8) await enter(p); else { MODE = 'gate'; render(); }
 }
 
@@ -437,7 +438,7 @@ function whoHtml(){
 function gateHtml(){
  if(MODE==='gate') return `<div class="card gate"><h2>合言葉を入れてください</h2>
   <p>チームで決めた合言葉を入れると、全員で同じカレンダーを見たり編集したりできます。ログインは不要です。</p>
-  <p class="muted">招待リンク(URL の最後に「#k=…」が付いたもの)から開いた場合は、自動で入ります。いちど入れると、このブラウザでは次回から入力不要です。</p>
+  <p class="muted">招待リンク(URL の最後に「#k=…」が付いたもの)から開いた場合は、自動で入ります。合言葉はこの端末に保存されないため、ページを開くたび(再読み込みしたときも)に入力が必要です。</p>
   <div class="row"><input id="gate-phrase" type="password" autocomplete="off" placeholder="合言葉(8文字以上)" style="flex:1;min-width:200px"><button class="btn pri" data-act="gateEnter">入る</button></div>
   ${gateErr?`<div class="banner er" style="margin-top:12px">${esc(gateErr)}</div>`:''}</div>`;
  return '<div class="card loading">データを読み込んでいます…</div>';
@@ -869,6 +870,8 @@ document.addEventListener('change', e => { const t = e.target.closest('[data-chg
 document.addEventListener('input', e => { if(e.target && (e.target.id==='f-depart' || e.target.id==='f-ret')) epPreview(); });
 document.addEventListener('keydown', e => { if(e.key==='Enter' && e.target && e.target.id==='gate-phrase'){ gateEnter(); return; } if(e.key==='Escape' && document.getElementById('modal').classList.contains('show')) document.getElementById('modal-no').click(); });
 render();
+// 「戻る」ボタンなどで保存されていた画面が復元されたときも、合言葉を聞き直す
+window.addEventListener('pageshow', e => { if(e.persisted) location.reload(); });
 initStore();
 }
 </script>
