@@ -14,7 +14,7 @@ window.OGX_FIREBASE_CONFIG = {
   個人の電話番号は書かないでください(このファイルは公開されます)。
 */
 window.OGX_ADMIN = {
-  name: "★管理者名(例:〇〇LC OGX 北嶋)",
-  contact: "★問い合わせ先(例:AIESECメール or Slack名)",
+  name: "北嶋壮丞",
+  contact: "sosuke.kitajima@aiesec.jp",
   retention: "2027年5月末の運用終了後、1か月以内に全データを削除します"
 };
