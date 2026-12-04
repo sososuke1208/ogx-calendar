@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>個人情報の取り扱い|OGX オペレーションカレンダー</title>
+<style>
+:root{color-scheme:light;--line:#e1e4e8;--text:#1f2933;--muted:#6b7280;--accent:#037ef3}
+body{margin:0;background:#f5f6f8;color:var(--text);font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.8}
+main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px 20px;margin-bottom:14px}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:16px;margin:18px 0 4px;border-left:4px solid var(--accent);padding-left:8px}
+.muted{color:var(--muted);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#fafbfc;width:30%}
+.todo{background:#fdf5e1;color:#975a16;padding:0 4px;border-radius:3px}
+blockquote{margin:8px 0;padding:8px 12px;background:#f0f6ff;border-left:4px solid var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<div class="card">
+<h1>個人情報の取り扱い(プライバシーポリシー)</h1>
+<p class="muted">OGX オペレーションカレンダー/AIESEC 会員専用の内部向けツール<br>制定:2026年12月4日 <span id="admin"></span></p>
+
+<h2>1. このツールについて</h2>
+<p>OGX オペレーションカレンダー(以下「本ツール」)は、AIESEC の会員(OGX のデリバリー担当・EPm 等)が、海外渡航者の渡航前後の手続き期限を管理・共有するための内部向けツールです。会員以外の利用は想定していません。</p>
+
+<h2>2. 取り扱う情報</h2>
+<table>
+<tr><th>渡航者について</th><td>名字(またはイニシャル)、渡航チーム名、渡航国、OP 名、出国日・帰国日、各手続きの進み具合(未着手/進行中/完了と更新日)</td></tr>
+<tr><th>会員について</th><td>担当メンバー(デリバリー担当)の名前、job 会の曜日・時刻、IR コールの実施日。利用を許可したメンバーの Google アカウントのメールアドレス・表示名・権限(メンバー/管理者)</td></tr>
+<tr><th>端末に保存するもの</th><td>表示の設定と「ご利用の前に」への同意の記録を、利用者のブラウザ(localStorage)に保存します。Cookie は使いません。</td></tr>
+<tr><th>取り扱わないもの</th><td>フルネーム、電話番号、メールアドレス、住所、生年月日、パスポート番号、健康・保険の内容、支払いの情報。<b>これらは入力しないでください。</b></td></tr>
+</table>
+
+<h2>3. 使う目的</h2>
+<p>渡航前後の手続き(VISA・保険・OPS・各種提出物など)の期限管理と、チーム内での進捗共有のためだけに使います。この目的以外(勧誘、広告、評価、外部への提供など)には使いません。</p>
+
+<h2>4. 保存先と外部サービス</h2>
+<ul>
+<li>データは Google が提供する Firebase(Cloud Firestore)に保存します。サーバーの所在地は日本国外の場合があります。</li>
+<li>ログインには Google の認証(Firebase Authentication)を使います。パスワードを本ツールが受け取ることはありません。</li>
+<li>ページは GitHub Pages(GitHub, Inc.)で配信しています。配信の過程で、各サービスが通信記録(IP アドレス等)を記録することがあります。</li>
+<li>Google カレンダー用のファイル(.ics)や CSV を書き出した場合、そのファイルの管理は書き出した会員の責任で行ってください。</li>
+</ul>
+
+<h2>5. 見られる人(アクセスの範囲)</h2>
+<p>本ツールは Google アカウントでのログインが必要です。閲覧・編集できるのは、管理者が「メンバー」に登録した AIESEC 会員の Google アカウントだけです。この制限はページの画面だけでなく、保存先(Firebase)のセキュリティルールでもかけています。メンバーの追加・削除・権限の変更は管理者だけが行い、退会・引退した会員は速やかに外します。</p>
+
+<h2>6. 第三者への提供</h2>
+<p>法令に基づく場合を除き、取り扱う情報を AIESEC 外の第三者に提供しません。</p>
+
+<h2>7. 保存期間と削除</h2>
+<p id="retention">2027年5月末の運用終了後、1か月以内に全データを削除します。渡航者本人や会員から削除の依頼があった場合は、速やかに該当データを削除します。</p>
+
+<h2>8. 渡航者本人への説明</h2>
+<p>渡航者を登録する会員は、登録の前に本人へ次の内容を伝え、了承を得てください。</p>
+<blockquote>「渡航前後の手続きの期限を管理するため、あなたの名字・渡航国・出国日/帰国日・手続きの進み具合を、AIESEC 会員だけが使うカレンダー(OGX オペレーションカレンダー)に登録します。目的以外には使わず、2027年5月の運用終了後に削除します。登録をやめたい・消してほしい場合は担当に伝えてください。」</blockquote>
+
+<h2>9. 安全管理</h2>
+<p>パスワード等の認証情報をソースコードに書かない、必要最小限の情報だけを扱う、利用ライブラリを更新する、問題を見つけたら事務局に報告する、などの対策を行います。情報の漏えい等が疑われる場合は、管理者が公開を停止し、事務局情報管理担当へ速やかに報告します。</p>
+
+<h2>10. 管理者・お問い合わせ</h2>
+<table>
+<tr><th>WEBアプリ管理者</th><td id="admin-name"><span class="todo">【要記入:管理者名(所属LC・役職)】</span></td></tr>
+<tr><th>お問い合わせ・削除の依頼</th><td id="admin-contact"><span class="todo">【要記入:AIESEC のメールアドレス or Slack 名】</span></td></tr>
+<tr><th>事務局の承認</th><td><span class="todo">【要記入:事務局情報管理担当の承認日・承認番号(申請後)】</span></td></tr>
+</table>
+
+<h2>11. 改定</h2>
+<p>内容を変更する場合は、このページで知らせます。重要な変更のときは、カレンダーを開いたときにもう一度確認をお願いします。</p>
+<p class="muted">本ページは、AIESEC の「WEBアプリ運用ガイドライン」ならびに個人情報保護規程・データ管理規程に沿って運用することを目的としたものです。</p>
+<p><a href="./">← カレンダーに戻る</a></p>
+</div>
+</main>
+<script src="config.js"></script>
+<script>
+(function(){
+ var a = window.OGX_ADMIN || {}; function ok(v){ return typeof v==='string' && v.trim() && v.trim().charAt(0)!=='★'; }
+ if(ok(a.name)) document.getElementById('admin-name').textContent = a.name;
+ if(ok(a.contact)) document.getElementById('admin-contact').textContent = a.contact;
+ if(ok(a.retention)) document.getElementById('retention').firstChild.textContent = a.retention.replace(/。?$/,'。') + '渡航者本人や会員から削除の依頼があった場合は、速やかに該当データを削除します。';
+})();
+</script>
+</body>
+</html>

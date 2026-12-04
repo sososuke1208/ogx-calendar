@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
 <title>OGX オペレーションカレンダー</title>
 <style>
 /* VOICE: 実務ツール。落ち着いた業務用の画面
@@ -134,6 +136,15 @@ button.big{font-size:16px;padding:10px 20px}
 }
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
 @media print{header nav,.filters,button{display:none!important}}
+/* ガイドライン対応:利用前の説明・同意、フッター */
+.consent h2{margin-top:0}
+.consent ul{margin:6px 0 10px;padding-left:20px;line-height:1.7}
+.consent .agree{display:flex;gap:8px;align-items:flex-start;margin:12px 0;font-weight:600}
+.consent .agree input{margin-top:4px}
+.ack{display:flex;gap:6px;align-items:flex-start;margin-top:10px;font-size:13px}
+.ack input{margin-top:3px}
+footer.site{max-width:1200px;margin:0 auto;padding:6px 14px 24px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 16px}
+footer.site a{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -147,12 +158,15 @@ button.big{font-size:16px;padding:10px 20px}
   <button data-tab="rep">job会報告</button>
   <button data-tab="set">設定</button>
   <button data-tab="data">出力・バックアップ</button>
+  <button data-tab="mem">メンバー</button>
  </nav>
 </header>
 <main id="main"></main>
+<footer class="site" id="site-footer"><span>AIESEC 会員専用(内部向け)</span><a href="privacy.html" target="_blank" rel="noopener">個人情報の取り扱い(プライバシーポリシー)</a><span id="admin-line"></span></footer>
 <div class="toast" id="toast"></div>
 <div class="modal" id="modal"><div class="box"><p class="msg" id="modal-msg"></p><div class="row" style="justify-content:flex-end"><button class="btn" id="modal-no">キャンセル</button><button class="btn pri" id="modal-ok">OK</button></div></div></div>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="config.js"></script>
 <script>
@@ -282,6 +296,8 @@ const FB_CFG = window.OGX_FIREBASE_CONFIG || null;
 const CONFIGURED = !!(FB_CFG && typeof FB_CFG.apiKey==='string' && FB_CFG.apiKey && !/ここに|YOUR_|xxxx/i.test(FB_CFG.apiKey) && FB_CFG.projectId);
 let MODE = 'loading';           // 'shared' | 'local' | 'loading'
 let DB = null, connNote = '', connErr = false, ROOM = '', CFG_EXISTS = true;
+/* Google ログイン+許可メンバー制 */
+let AUTH = null, USER = null, ME = null, IS_ADMIN = false, MEMBERS = [], loginErr = '';
 /* 合言葉なし版:全員が同じ1つの保存場所(rooms/<固定の名前>)を使う。
    config.js に window.OGX_ROOM_ID = 'r_<英数字32桁>' を書けば、その場所を使う(通常は書かなくてよい) */
 const DEFAULT_ROOM = 'r_a9e6a1aa5146bf7d05b32ffdabd6e087';
@@ -289,11 +305,17 @@ const FIXED_ROOM = (typeof window.OGX_ROOM_ID==='string' && /^r_[0-9a-f]{32}$/.t
 let unsubs = [];
 let state = {...defaultConfig(), irCalls:[], eps:[]};
 const PKEY = 'ogx-opcal-phrase';
+/* ガイドライン対応:利用前の説明と同意(この端末で1回。文面を変えたら CONSENT_VER を上げると全員にもう一度表示) */
+const CONSENT_KEY = 'ogx-opcal-consent', CONSENT_VER = '2026-12-04';
+const ADMIN = (() => { const a = (window.OGX_ADMIN && typeof window.OGX_ADMIN==='object') ? window.OGX_ADMIN : {}, o = {};
+ ['name','contact','retention'].forEach(k => { if(typeof a[k]==='string' && a[k].trim() && !a[k].trim().startsWith('★')) o[k] = a[k].trim(); }); return o; })();
+function hasConsent(){ try { const c = JSON.parse(localStorage.getItem(CONSENT_KEY)); return !!(c && c.v===CONSENT_VER); } catch(e){ return false; } }
+let CONSENTED = hasConsent();
 const wq = {};
 function enqueue(path, fn){ const p = (wq[path] || Promise.resolve()).then(fn).catch(onWriteErr); wq[path] = p; return p; }
 function onWriteErr(e){
  const c = e && e.code;
- if(c==='permission-denied') toast('保存できませんでした(Firebase のルール設定を確認してください)');
+ if(c==='permission-denied') toast('保存できませんでした(権限がありません。メンバー登録を管理者に確認してください)');
  else if(c==='resource-exhausted') toast('無料枠の上限に達したため保存できませんでした。時間をおいて試してください');
  else toast('保存に失敗しました。通信状況を確認してもう一度お試しください');
 }
@@ -326,11 +348,37 @@ function subscribe(){
   if(!snap.metadata.fromCache){ got[k] = true; if(got.cfg && got.ir && got.eps){ clearTimeout(timer); connNote = ''; } }
   scheduleRender();
  };
- const fail = e => { clearTimeout(timer); connErr = true; connNote = e && e.code==='permission-denied' ? '共有データを読めません。Firebase のルール(手順書の「ルールの確認」)を確認してください。' : '共有データの読み込みでエラーが発生しました。ページを開き直してください。'; render(); };
+ const fail = e => { clearTimeout(timer); connErr = true; connNote = e && e.code==='permission-denied' ? '共有データを読む権限がありません。メンバー登録を管理者に確認してください。' : '共有データの読み込みでエラーが発生しました。ページを開き直してください。'; render(); };
  unsubs.push(DB.doc(R('config/main')).onSnapshot(s => { CFG_EXISTS = s.exists; const keepIr = state.irCalls, keepEps = state.eps; state = {...normCfg(s.exists ? clone(s.data()) : null), irCalls:keepIr, eps:keepEps}; arrived('cfg', s); }, fail));
  unsubs.push(DB.doc(R('config/ir')).onSnapshot(s => { const d = s.exists ? s.data() : null; state.irCalls = d && Array.isArray(d.calls) ? [...new Set(d.calls.filter(isValidDate))] : []; arrived('ir', s); }, fail));
  unsubs.push(DB.collection(R('eps')).onSnapshot(q => { state.eps = q.docs.map(d => normEp({...clone(d.data()), id:d.id})); arrived('eps', q); }, fail));
+ unsubs.push(DB.collection('members').onSnapshot(q => {
+  MEMBERS = q.docs.map(d => ({email:d.id, name:str(d.data().name), role:d.data().role==='admin'?'admin':'member'})).sort((a,b)=>a.email.localeCompare(b.email));
+  const me = MEMBERS.find(m=>m.email===(ME&&ME.email));
+  if(me){ ME = {...ME, ...me}; IS_ADMIN = me.role==='admin'; }
+  else if(ME){ connErr = true; connNote = 'あなたのメンバー登録が外されました。ページを開き直してください。'; }
+  scheduleRender();
+ }, () => {}));
 }
+function authErrMsg(e){
+ const c = (e && e.code) || '';
+ if(c==='auth/popup-closed-by-user' || c==='auth/cancelled-popup-request') return 'ログインがキャンセルされました。';
+ if(c==='auth/popup-blocked') return 'ポップアップがブロックされました。ブラウザのアドレスバー付近の表示から、このサイトのポップアップを許可してください。';
+ if(c==='auth/unauthorized-domain') return 'このURLはログインが許可されていません(手順書「承認済みドメイン」を確認してください)。';
+ if(c==='auth/operation-not-allowed') return 'Google ログインが有効になっていません(手順書「Google ログインを有効にする」を確認してください)。';
+ if(c==='auth/network-request-failed') return '通信エラーです。ネットワークを確認してください。';
+ return 'ログインできませんでした(' + esc(c || (e && e.message) || '不明なエラー') + ')';
+}
+async function login(){
+ loginErr = '';
+ const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({prompt:'select_account'});
+ try { await AUTH.signInWithPopup(p); }
+ catch(e){
+  if(e && (e.code==='auth/popup-blocked' || e.code==='auth/operation-not-supported-in-this-environment')){ try { await AUTH.signInWithRedirect(p); return; } catch(e2){ e = e2; } }
+  loginErr = authErrMsg(e); render();
+ }
+}
+async function logout(){ await AUTH.signOut(); }
 function enter(){
  unsubs.forEach(f => { try { f(); } catch(e){} }); unsubs = [];
  connNote = ''; connErr = false; CFG_EXISTS = true;
@@ -366,11 +414,32 @@ async function initStore(){
   window.addEventListener('storage', e => { if(e.key===STORE_KEY){ state = loadLocal(); scheduleRender(); } });
   return;
  }
+ if(!CONSENTED){ MODE = 'consent'; render(); return; }
  firebase.initializeApp(FB_CFG);
- DB = firebase.firestore();
+ AUTH = firebase.auth(); DB = firebase.firestore();
  // 前の版の招待リンク(URL の最後の「#k=合言葉」)で開かれたら、合言葉をアドレスバーから消すだけ(使わない)
  if(/[#&]k=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
- enter();
+ AUTH.getRedirectResult().catch(e => { loginErr = authErrMsg(e); render(); });
+ AUTH.onAuthStateChanged(async u => {
+  unsubs.forEach(f => { try { f(); } catch(e){} }); unsubs = [];
+  USER = u; ME = null; IS_ADMIN = false; MEMBERS = []; connNote = ''; connErr = false;
+  state = {...defaultConfig(), irCalls:[], eps:[]};
+  if(!u){ MODE = 'login'; render(); return; }
+  MODE = 'loading'; render();
+  const email = str(u.email).toLowerCase();
+  try {
+   const ref = DB.collection('members').doc(email);
+   let s = await ref.get();
+   if(!s.exists){
+    // 最初の管理者(firestore.rules に書いたメール)がログインしたときだけ成功し、管理者として登録される
+    try { await ref.set({role:'admin', name:str(u.displayName), addedBy:email, addedAt:firebase.firestore.FieldValue.serverTimestamp()}); s = await ref.get(); }
+    catch(e){ MODE = 'denied'; render(); return; }
+   }
+   const d = s.data() || {};
+   ME = {email, name:str(d.name), role:d.role==='admin'?'admin':'member'}; IS_ADMIN = ME.role==='admin';
+  } catch(e){ MODE = 'denied'; render(); return; }
+  enter();
+ });
 }
 
 const T0 = todayStr();
@@ -433,23 +502,54 @@ function filterNote(){ const f = [F.team&&`チーム:${F.team}`, F.owner&&`担�
 function banner(){
  if(MODE==='shared'){
   if(connNote) return `<div class="banner ${connErr?'er':'wr'}">${esc(connNote)}</div>`;
-  if(!connNote && !CFG_EXISTS && !state.eps.length) return '<div class="banner wr">カレンダーはまだ空です。このまま「渡航者」タブから登録を始められます。前の版(合言葉版)のデータを使う場合は「出力・バックアップ」タブの「前の版のデータを引き継ぐ」から取り込んでください。</div>';
+  if(!connNote && !CFG_EXISTS && !state.eps.length) return '<div class="banner wr">カレンダーはまだ空です。このまま「渡航者」タブから登録を始められます。以前のデータがある場合は、管理者が「出力・バックアップ」タブの JSON 読み込みで取り込めます。</div>';
   return '';
  }
  return '<div class="banner wr">お試しモード:データはこのブラウザだけに保存されています。全員で共有するには、手順書に沿って config.js に Firebase の設定を書き込んでください。</div>';
 }
 function whoHtml(){
  if(MODE==='local') return '<span class="muted">お試しモード</span>';
+ if(MODE==='denied' && USER) return `<button class="btn sm" data-act="logout">ログアウト</button>`;
  if(MODE!=='shared') return '';
- return `<button class="btn sm" data-act="copyUrl">このページの URL をコピー</button>`;
+ return `<span class="muted" title="${esc(USER ? USER.email : '')}">${esc(ME && ME.name ? ME.name : (USER ? USER.email : ''))}${IS_ADMIN?'(管理者)':''}</span> <button class="btn sm" data-act="copyUrl">URL をコピー</button> <button class="btn sm" data-act="logout">ログアウト</button>`;
 }
 function gateHtml(){
+ if(MODE==='consent') return consentHtml();
+ if(MODE==='login') return `<div class="card"><h2>ログインしてください</h2>
+  <p>このカレンダーは、管理者が許可した AIESEC メンバーだけが使えます。許可された Google アカウントでログインしてください。</p>
+  <button class="btn pri" data-act="login">Google でログイン</button>
+  ${loginErr?`<div class="banner er" style="margin-top:12px">${loginErr}</div>`:''}</div>`;
+ if(MODE==='denied') return `<div class="card"><h2>まだ利用を許可されていません</h2>
+  <p>ログイン中のアカウント:<b>${esc(USER ? USER.email : '')}</b></p>
+  <p>このメールアドレスを管理者${ADMIN.name ? '(' + esc(ADMIN.name) + ')' : ''}に伝えて、「メンバー」タブで追加してもらってください。追加されたら、このページを開き直すと使えます。</p>
+  <div class="row"><button class="btn" data-act="reload">開き直す</button><button class="btn" data-act="logout">別のアカウントでログイン</button></div></div>`;
  return '<div class="card loading">データを読み込んでいます…</div>';
+}
+function consentHtml(){
+ const who = ADMIN.name ? esc(ADMIN.name) : '【管理者名 未設定】';
+ const contact = ADMIN.contact ? esc(ADMIN.contact) : '【問い合わせ先 未設定】';
+ return `<div class="card consent"><h2>ご利用の前に(個人情報の取り扱いについて)</h2>
+  <p>このカレンダーは、<b>AIESEC の会員(OGX のデリバリー担当・EPm 等)だけ</b>が、渡航者の手続き期限を管理するために使う内部向けツールです。</p>
+  <ul>
+   <li><b>扱う情報:</b>渡航者の名字(またはイニシャル)、渡航チーム名、担当メンバー名、渡航国、OP 名、出国日・帰国日、手続きの進み具合。ログインしたメンバーの Google アカウントのメールアドレスと表示名(利用の許可に使います)</li>
+   <li><b>使う目的:</b>渡航前後の手続き(VISA・保険・OPS 等)の期限管理と、チーム内の進捗共有だけに使います。それ以外には使いません。</li>
+   <li><b>保存先:</b>Google が提供する Firebase(Cloud Firestore)。ページは GitHub Pages で配信しています。</li>
+   <li><b>見られる人:</b>管理者が利用を許可した AIESEC メンバーの Google アカウントだけ(ログインが必要)。</li>
+   <li><b>保存期間:</b>${esc(ADMIN.retention || '2027年5月の運用終了後、速やかに全データを削除します')}</li>
+   <li><b>登録しないもの:</b>フルネーム、電話番号、メールアドレス、住所、パスポート番号、健康情報など</li>
+   <li><b>管理者:</b>${who}(問い合わせ・削除の依頼:${contact})</li>
+  </ul>
+  <p class="muted">詳しくは <a href="privacy.html" target="_blank" rel="noopener">個人情報の取り扱い(プライバシーポリシー)</a> をご覧ください。</p>
+  <label class="agree"><input type="checkbox" id="consent-chk"> 上記を読み、AIESEC 会員として内容に同意して利用します</label>
+  <button class="btn pri" data-act="consentOk">同意して開く</button></div>`;
 }
 function render(){
  if(F.ep && !epById(F.ep)) F.ep = '';
+ const al = document.getElementById('admin-line'); if(al) al.textContent = ADMIN.name ? `管理者:${ADMIN.name}${ADMIN.contact ? '(' + ADMIN.contact + ')' : ''}` : '';
  document.getElementById('who').innerHTML = whoHtml();
  const nav = document.getElementById('nav'); nav.style.display = (MODE==='shared' || MODE==='local') ? '' : 'none';
+ nav.querySelector('[data-tab="mem"]').style.display = MODE==='shared' ? '' : 'none';
+ if(ui.tab==='mem' && MODE!=='shared') ui.tab = 'cal';
  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab===ui.tab));
  const main = document.getElementById('main');
  if(MODE!=='shared' && MODE!=='local'){ main.innerHTML = gateHtml(); return; }
@@ -575,7 +675,7 @@ VIEWS.ep = function(){
  const e = ui.editId ? epById(ui.editId) : null, v = k => esc(e ? (e[k]||'') : '');
  const hasSample = state.eps.some(x=>x.sample) || state.jobMeetings.some(x=>x.sample), today = todayStr();
  return `<div class="card"><h2>${e?'渡航者を編集':'渡航者を登録'}</h2>
-  ${MODE==='shared'?'<p class="muted">このカレンダーは URL を知っている人なら誰でも見られます。渡航者名は<b>名字だけ(またはイニシャル)</b>で登録し、連絡先などの個人情報は書かないでください。</p>':''}
+  ${MODE==='shared'?'<p class="muted">このカレンダーは許可されたメンバー全員が見られます。渡航者名は<b>名字だけ(またはイニシャル)</b>で登録し、連絡先などの個人情報は書かないでください。</p>':''}
   <div class="grid-form">
    <label>渡航者名 *<input id="f-name" value="${v('name')}"></label>
    <label>渡航チーム名 *<input id="f-team" list="dl-team" value="${v('team')}"></label>
@@ -587,6 +687,7 @@ VIEWS.ep = function(){
   </div>
   <datalist id="dl-team">${teams().map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
   <datalist id="dl-owner">${owners().map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
+  ${e ? '' : '<label class="ack"><input type="checkbox" id="f-ack"> 渡航者本人に「名字・渡航国・出国日などをこのカレンダーで期限管理に使うこと」を説明し、了承をもらいました(<a href="privacy.html" target="_blank" rel="noopener">説明に使える文面</a>)</label>'}
   <div class="row" style="margin-top:10px"><button class="btn pri" data-act="epSave">${e?'更新する':'登録する'}</button>${e?'<button class="btn" data-act="epCancel">キャンセル</button>':''}</div>
   <div id="ep-preview" class="preview"></div>
  </div>
@@ -703,9 +804,9 @@ VIEWS.set = function(){
 
 VIEWS.data = function(){
  const icsBtn = '<button class="btn" data-act="exportIcs">.ics を書き出す</button>';
- const mig = MODE==='shared' ? `<div class="card"><h2>前の版(合言葉版)のデータを引き継ぐ</h2><p class="muted">前の版で使っていた合言葉を入れると、そのカレンダーの中身(渡航者・ステータス・設定・IRコール)をここにコピーします。<b>今のカレンダーの中身は全員分置き換わります。</b>合言葉はコピーのために1回使うだけで、保存はしません。前の版のデータは消えずに残ります。</p>
+ const mig = false ? `<div class="card"><h2>前の版(合言葉版)のデータを引き継ぐ</h2><p class="muted">前の版で使っていた合言葉を入れると、そのカレンダーの中身(渡航者・ステータス・設定・IRコール)をここにコピーします。<b>今のカレンダーの中身は全員分置き換わります。</b>合言葉はコピーのために1回使うだけで、保存はしません。前の版のデータは消えずに残ります。</p>
   <div class="row"><input id="old-phrase" type="password" autocomplete="off" placeholder="前の版の合言葉" style="flex:1;min-width:200px;max-width:320px"><button class="btn" data-act="migrateOld">前の版のデータを引き継ぐ</button></div></div>` : '';
- return mig + `<div class="card"><h2>バックアップ・共有用(JSON)</h2><p class="muted">${MODE==='shared'?'このページは、URL を開いた全員で同じデータを使っています。JSON はバックアップや別の場所への移行に使ってください。':'メンバー間で共有するときは JSON を書き出して渡し、受け取った人が読み込みます。'}<b>読み込むと今のデータは${MODE==='shared'?'全員分':''}置き換わります。</b></p>
+ return mig + `<div class="card"><h2>バックアップ・共有用(JSON)</h2><p class="muted">${MODE==='shared'?'このカレンダーは、許可されたメンバー全員で同じデータを使っています。JSON はバックアップに使ってください。<b>書き出したファイルには渡航者の情報が入るので、共有ドライブ等の会員だけが見られる場所に保管し、不要になったら消してください。</b>読み込みと初期化は管理者だけができます。':'メンバー間で共有するときは JSON を書き出して渡し、受け取った人が読み込みます。'}<b>読み込むと今のデータは${MODE==='shared'?'全員分':''}置き換わります。</b></p>
   <div class="row"><button class="btn pri" data-act="exportJson">JSON を書き出す</button><button class="btn" data-act="copyJson">JSON をコピー</button>
    <label class="btn" style="cursor:pointer">JSON を読み込む<input type="file" accept=".json,application/json" data-chg="importFile" style="display:none"></label></div></div>
  <div class="card"><h2>カレンダー・表計算向け</h2><p class="muted">以下は上の絞り込み条件(${esc(filterNote())})で出力します。</p>
@@ -778,7 +879,30 @@ async function replaceAll(next){
  } else { state = next; saveLocal(); }
  ui.repText = null; ui.editId = null; render();
 }
+VIEWS.mem = function(){
+ const me = ME || {};
+ const rows = MEMBERS.map(m => `<tr><td>${esc(m.email)}${m.email===me.email?' <span class="muted">(あなた)</span>':''}</td><td>${esc(m.name)||'<span class="muted">未設定</span>'}</td>
+  <td>${IS_ADMIN && m.email!==me.email ? `<select data-chg="memRole" data-e="${esc(m.email)}"><option value="member"${m.role==='member'?' selected':''}>メンバー</option><option value="admin"${m.role==='admin'?' selected':''}>管理者</option></select>` : (m.role==='admin'?'管理者':'メンバー')}</td>
+  <td>${IS_ADMIN && m.email!==me.email ? `<button class="btn sm dng" data-act="memDel" data-e="${esc(m.email)}">外す</button>` : ''}</td></tr>`).join('');
+ return `<div class="card"><h2>あなたの名前</h2>
+  <p class="muted">渡航者の「担当メンバー(で担)」欄と同じ書き方(名字など)にすると、個人別表示で探しやすくなります。</p>
+  <div class="row"><input id="my-name" value="${esc(me.name||'')}" placeholder="例:佐藤"><button class="btn pri" data-act="myName">保存</button></div></div>
+ <div class="card"><h2>利用を許可したメンバー(${MEMBERS.length}人)</h2>
+  <p class="muted">ここに登録された Google アカウントだけが、このカレンダーを見たり編集したりできます。<b>AIESEC 会員以外は追加しないでください。</b>退会・引退した人は外してください。${IS_ADMIN?'':'追加・削除は管理者だけができます。'}</p>
+  ${IS_ADMIN?`<div class="row" style="margin-bottom:10px"><input id="new-mem-email" type="email" placeholder="追加する Google アカウントのメールアドレス" style="flex:1;min-width:220px"><input id="new-mem-name" placeholder="名前(任意)" style="width:140px">
+   <select id="new-mem-role"><option value="member">メンバー</option><option value="admin">管理者</option></select><button class="btn pri" data-act="memAdd">追加</button></div>`:''}
+  <div class="tbl-wrap"><table><thead><tr><th>メールアドレス</th><th>名前</th><th>権限</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+  <p class="muted">追加した人には、このページの URL を伝えてください。追加したアドレスの Google アカウントでログインすると使えます。</p></div>`;
+};
 const ACT = {
+ login(){ login(); }, logout(){ logout(); }, reload(){ location.reload(); },
+ async myName(){ const n = val('my-name').slice(0, 30); try { await DB.collection('members').doc(ME.email).update({name:n}); ME.name = n; toast('保存しました'); render(); } catch(e){ onWriteErr(e); } },
+ async memAdd(){ const em = val('new-mem-email').toLowerCase(), nm = val('new-mem-name').slice(0, 30), role = val('new-mem-role')==='admin'?'admin':'member';
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return toast('メールアドレスを正しく入力してください');
+  if(MEMBERS.some(m=>m.email===em)) return toast('すでに登録されています');
+  try { await DB.collection('members').doc(em).set({role, name:nm, addedBy:ME.email, addedAt:firebase.firestore.FieldValue.serverTimestamp()}); toast(`${em} を追加しました`); } catch(e){ onWriteErr(e); } },
+ async memDel(t){ const em = t.dataset.e; if(!await ask(`${em} をメンバーから外しますか?\nこの人はカレンダーを見られなくなります。`, '外す')) return;
+  try { await DB.collection('members').doc(em).delete(); toast('外しました'); } catch(e){ onWriteErr(e); } },
  reload(){ location.reload(); },
  migrateOld(){ migrateOld(); },
  copyUrl(){ copyText(location.origin + location.pathname); },
@@ -794,6 +918,8 @@ const ACT = {
  epSave(){
   const d = {name:val('f-name'), team:val('f-team'), owner:val('f-owner'), country:val('f-country'), op:val('f-op'), depart:val('f-depart'), ret:val('f-ret')};
   if(!d.name || !d.team || !d.depart) return toast('渡航者名・チーム名・出国日は必須です');
+  if(!ui.editId){ const a = document.getElementById('f-ack'); if(a && !a.checked) return toast('本人への説明・了承のチェックを入れてください'); }
+  if(/[\s ]/.test(d.name) || d.name.length > 10) return toast('渡航者名は名字だけ(またはイニシャル)で登録してください');
   if(!isValidDate(d.depart)) return toast('出国日が正しくありません');
   if(d.ret && (!isValidDate(d.ret) || d.ret < d.depart)) return toast('帰国日は出国日以降の日付にしてください');
   const e = ui.editId && epById(ui.editId); let ep;
@@ -805,6 +931,11 @@ const ACT = {
   ui.editId = null; ui.prefDepart = ''; saveEp(ep); render();
  },
  epCancel(){ ui.editId = null; render(); },
+ consentOk(){
+  const c = document.getElementById('consent-chk'); if(!c || !c.checked) return toast('内容を確認してチェックを入れてください');
+  try { localStorage.setItem(CONSENT_KEY, JSON.stringify({v:CONSENT_VER, at:new Date().toISOString()})); } catch(e){}
+  CONSENTED = true; MODE = 'loading'; render(); initStore();
+ },
  epEdit(t){ ui.editId = t.dataset.id; render(); window.scrollTo({top:0, behavior:'smooth'}); },
  async epDel(t){ const ep = epById(t.dataset.id); if(!ep || !await ask(`「${ep.name}」を削除しますか?\nこの人のステータスもすべて消えます。`, '削除する')) return;
   state.eps = state.eps.filter(x=>x!==ep); if(ui.editId===ep.id) ui.editId = null; removeEp(ep.id); render(); },
@@ -836,11 +967,13 @@ const ACT = {
  exportIcs(){ offerFile(`ogx-operations-${stamp()}.ics`, buildIcs(), 'text/calendar;charset=utf-8'); },
  copyIcs(){ copyText(buildIcs()); },
  async resetAll(){
+  if(MODE==='shared' && !IS_ADMIN) return toast('初期化は管理者だけができます');
   if(!await ask(MODE==='shared' ? '共有データをすべて消して初期設定に戻しますか?全員の画面から渡航者・IRコールが消え、元に戻せません。先に JSON を書き出しておくと安全です。' : 'すべてのデータを消して初期状態に戻しますか?元に戻せません。先に JSON を書き出しておくと安全です。', '初期化する')) return;
   await replaceAll(MODE==='shared' ? {...defaultConfig(), irCalls:[], eps:[]} : defaultLocalState()); toast('初期化しました');
  }
 };
 const CHG = {
+ async memRole(t){ try { await DB.collection('members').doc(t.dataset.e).update({role: t.value==='admin'?'admin':'member'}); toast('権限を変更しました'); } catch(e){ onWriteErr(e); render(); } },
  vTeam(t){ V.team = t.value; F.ep = ''; applyView(); render(); }, vPerson(t){ V.person = t.value; F.ep = ''; applyView(); render(); }, fEp(t){ F.ep = t.value; render(); },
  status(t){ setStatus(t.dataset.ep, t.dataset.op, t.value); },
  showDone(t){ ui.showDone = t.checked; render(); },
@@ -861,6 +994,7 @@ const CHG = {
  icsDone(t){ ui.icsDone = t.checked; },
  importFile(t){
   const f = t.files && t.files[0]; if(!f) return;
+  if(MODE==='shared' && !IS_ADMIN){ t.value = ''; return toast('読み込みは管理者だけができます'); }
   const r = new FileReader();
   r.onload = async () => {
    let d; try { d = JSON.parse(r.result); if(!d || !Array.isArray(d.eps) || !Array.isArray(d.opDefs)) throw 0; } catch(e){ toast('読み込めませんでした(この画面で書き出した JSON を選んでください)'); return; }
