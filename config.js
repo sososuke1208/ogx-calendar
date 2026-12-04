@@ -1,5 +1,5 @@
 window.OGX_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCj•••••••••••••••••••••••••••••••",
+  apiKey: "AIzaSyCjOdFO_sUi_CKor5hz8qrrq8H70awajAI",
   authDomain: "ogx-calendar.firebaseapp.com",
   projectId: "ogx-calendar",
   storageBucket: "ogx-calendar.firebasestorage.app",
