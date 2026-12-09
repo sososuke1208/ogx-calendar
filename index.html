@@ -71,6 +71,11 @@ th{font-size:12px;color:var(--muted);font-weight:600;background:#fafbfc}
 .chip.irc{background:#e9d8fd;color:#553c9a}
 .chip.dep{background:var(--c);color:#fff;font-weight:600}
 .chip.ret{border:1px dashed var(--c);color:var(--text)}
+.chip.note{background:#fff4cc;color:#6b4e00;border-left:3px solid #e0b000}
+.note-it{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:5px 0;border-bottom:1px dashed var(--line)}
+.note-it input.n-text{flex:1;min-width:180px}
+.note-add{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;padding:8px;background:#fffbea;border:1px solid #f3e3a1;border-radius:6px}
+.note-add input.n-text{flex:1;min-width:200px}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-top:8px;color:var(--muted)}
 .day-detail .it{display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap}
 /* status */
@@ -270,7 +275,7 @@ function sampleData(){
   ]
  };
 }
-function defaultLocalState(){ const c = defaultConfig(), s = sampleData(); return {...c, jobMeetings:s.jobMeetings, irCalls:[], eps:s.eps}; }
+function defaultLocalState(){ const c = defaultConfig(), s = sampleData(); return {...c, jobMeetings:s.jobMeetings, irCalls:[], notes:[], eps:s.eps}; }
 
 /* 外部(共有データ・読み込んだJSON)から来た値は必ずここで型をそろえる */
 function normCfg(d){
@@ -287,8 +292,14 @@ function normEp(e){
  if(e.statuses && typeof e.statuses==='object') Object.entries(e.statuses).forEach(([k,v]) => { if(v && STATUS[v.s]) st[k] = {s:v.s, at:isValidDate(v.at)?v.at:''}; });
  return {id:safeId(e.id), sample:!!e.sample, name:str(e.name), team:str(e.team), owner:str(e.owner), country:str(e.country), op:str(e.op), depart:str(e.depart), ret:str(e.ret), statuses:st};
 }
+/* カレンダーへの書き込み(自由なメモ)。1件 = {id, date, time, text, by} */
+const NOTE_MAX = 100;
+function normNote(n){ if(!n || typeof n!=='object' || !isValidDate(str(n.date)) || !str(n.text).trim()) return null;
+ return {id:safeId(n.id), date:str(n.date), time:/^\d{2}:\d{2}$/.test(str(n.time))?str(n.time):'', text:str(n.text).trim().slice(0, NOTE_MAX), by:str(n.by).slice(0, 30)}; }
+function normNotes(arr){ return (Array.isArray(arr) ? arr : []).map(normNote).filter(Boolean); }
+function sortNotes(a){ return a.sort((x,y)=>x.date.localeCompare(y.date) || (x.time||'99').localeCompare(y.time||'99')); }
 function normAll(d){
- return {...normCfg(d), irCalls: Array.isArray(d.irCalls) ? [...new Set(d.irCalls.filter(isValidDate))] : [], eps: Array.isArray(d.eps) ? d.eps.filter(e=>e && typeof e==='object').map(normEp) : []};
+ return {...normCfg(d), notes: normNotes(d.notes), irCalls: Array.isArray(d.irCalls) ? [...new Set(d.irCalls.filter(isValidDate))] : [], eps: Array.isArray(d.eps) ? d.eps.filter(e=>e && typeof e==='object').map(normEp) : []};
 }
 
 /* ================= 保存先:Firebase(全員で共有) or このブラウザだけ(config.js 未設定のとき=お試しモード) ================= */
@@ -303,7 +314,7 @@ let AUTH = null, USER = null, ME = null, IS_ADMIN = false, MEMBERS = [], loginEr
 const DEFAULT_ROOM = 'r_a9e6a1aa5146bf7d05b32ffdabd6e087';
 const FIXED_ROOM = (typeof window.OGX_ROOM_ID==='string' && /^r_[0-9a-f]{32}$/.test(window.OGX_ROOM_ID)) ? window.OGX_ROOM_ID : DEFAULT_ROOM;
 let unsubs = [];
-let state = {...defaultConfig(), irCalls:[], eps:[]};
+let state = {...defaultConfig(), irCalls:[], notes:[], eps:[]};
 const PKEY = 'ogx-opcal-phrase';
 /* ガイドライン対応:利用前の説明と同意(この端末で1回。文面を変えたら CONSENT_VER を上げると全員にもう一度表示) */
 const CONSENT_KEY = 'ogx-opcal-consent', CONSENT_VER = '2026-12-06';
@@ -328,6 +339,11 @@ function loadLocal(){ try { const raw = localStorage.getItem(STORE_KEY); if(raw)
 function cfgBody(){ return clone({opDefs:state.opDefs, events:state.events, jobMeetings:state.jobMeetings, irTarget:state.irTarget, teamColors:state.teamColors}); }
 function stampBy(){ return {updatedAt: firebase.firestore.FieldValue.serverTimestamp()}; }
 function saveCfg(){ if(MODE==='shared'){ const b = {...cfgBody(), ...stampBy()}; enqueue('config/main', ()=>DB.doc(R('config/main')).set(b)); } else saveLocal(); }
+/* 書き込みは config/notes の items.<id> に1件ずつ保存する(同時に別の人が書いても上書きし合わない。ルール変更不要) */
+function noteBody(n){ const {id, ...rest} = n; return {...rest, updatedAt: firebase.firestore.FieldValue.serverTimestamp()}; }
+function saveNote(n){ if(MODE==='shared') enqueue('config/notes', ()=>DB.doc(R('config/notes')).set({items:{[n.id]: noteBody(n)}}, {merge:true})); else saveLocal(); }
+function removeNote(id){ if(MODE==='shared') enqueue('config/notes', ()=>DB.doc(R('config/notes')).set({items:{[id]: firebase.firestore.FieldValue.delete()}}, {merge:true})); else saveLocal(); }
+function saveNotesAll(){ if(MODE==='shared'){ const items = {}; state.notes.forEach(n => { const {id, ...rest} = n; items[id] = rest; }); enqueue('config/notes', ()=>DB.doc(R('config/notes')).set({items})); } else saveLocal(); }
 function saveIr(){ if(MODE==='shared'){ const b = {calls: state.irCalls.slice(), ...stampBy()}; enqueue('config/ir', ()=>DB.doc(R('config/ir')).set(b)); } else saveLocal(); }
 function saveEp(ep){ if(MODE==='shared'){ const {id, ...rest} = ep; const b = {...clone(rest), ...stampBy()}; enqueue('eps/'+id, ()=>DB.doc(R('eps/'+id)).set(b)); } else saveLocal(); }
 function removeEp(id){ if(MODE==='shared') enqueue('eps/'+id, ()=>DB.doc(R('eps/'+id)).delete()); else saveLocal(); }
@@ -352,8 +368,10 @@ function subscribe(){
   scheduleRender();
  };
  const fail = e => { clearTimeout(timer); connErr = true; connNote = e && e.code==='permission-denied' ? '共有データを読む権限がありません。@aiesec.jp のアカウントでログインしているか確認してください(利用を止められている場合は管理者に確認してください)。' : '共有データの読み込みでエラーが発生しました。ページを開き直してください。'; render(); };
- unsubs.push(DB.doc(R('config/main')).onSnapshot(s => { CFG_EXISTS = s.exists; const keepIr = state.irCalls, keepEps = state.eps; state = {...normCfg(s.exists ? clone(s.data()) : null), irCalls:keepIr, eps:keepEps}; arrived('cfg', s); }, fail));
+ unsubs.push(DB.doc(R('config/main')).onSnapshot(s => { CFG_EXISTS = s.exists; const keepIr = state.irCalls, keepEps = state.eps, keepNotes = state.notes; state = {...normCfg(s.exists ? clone(s.data()) : null), irCalls:keepIr, notes:keepNotes, eps:keepEps}; arrived('cfg', s); }, fail));
  unsubs.push(DB.doc(R('config/ir')).onSnapshot(s => { const d = s.exists ? s.data() : null; state.irCalls = d && Array.isArray(d.calls) ? [...new Set(d.calls.filter(isValidDate))] : []; arrived('ir', s); }, fail));
+ unsubs.push(DB.doc(R('config/notes')).onSnapshot(s => { const it = (s.exists && s.data().items && typeof s.data().items==='object') ? s.data().items : {};
+  state.notes = sortNotes(normNotes(Object.entries(it).map(([id, v]) => ({...clone(v), id})))); scheduleRender(); }, () => {}));
  unsubs.push(DB.collection(R('eps')).onSnapshot(q => { state.eps = q.docs.map(d => normEp({...clone(d.data()), id:d.id})); arrived('eps', q); }, fail));
  unsubs.push(DB.collection('members').onSnapshot(q => {
   MEMBERS = q.docs.map(d => ({email:d.id, name:str(d.data().name), role:roleOf(d.data().role)})).sort((a,b)=>a.email.localeCompare(b.email));
@@ -388,7 +406,7 @@ async function logout(){ await AUTH.signOut(); }
 function enter(){
  unsubs.forEach(f => { try { f(); } catch(e){} }); unsubs = [];
  connNote = ''; connErr = false; CFG_EXISTS = true;
- state = {...defaultConfig(), irCalls:[], eps:[]};
+ state = {...defaultConfig(), irCalls:[], notes:[], eps:[]};
  ROOM = FIXED_ROOM;
  MODE = 'shared'; subscribe(); render();
 }
@@ -429,7 +447,7 @@ async function initStore(){
  AUTH.onAuthStateChanged(async u => {
   unsubs.forEach(f => { try { f(); } catch(e){} }); unsubs = [];
   USER = u; ME = null; IS_ADMIN = false; MEMBERS = []; connNote = ''; connErr = false;
-  state = {...defaultConfig(), irCalls:[], eps:[]};
+  state = {...defaultConfig(), irCalls:[], notes:[], eps:[]};
   if(!u){ MODE = 'login'; render(); return; }
   MODE = 'loading'; render();
   const email = str(u.email).toLowerCase();
@@ -610,6 +628,7 @@ function buildDayMap(monthKey){
   for(let d=1; d<=dim; d++){ const ds = `${monthKey}-${pad(d)}`; if(wdOf(ds)===j.weekday && ds>=RANGE_START && ds<=RANGE_END) push(ds, {o:1, kind:'job', color:tc(j.team), text:`${j.time} job会 ${j.team}`}); }
  });
  state.irCalls.forEach(d => { if(d.startsWith(monthKey)) push(d, {o:2, kind:'irc', text:'📞 IRコール'}); });
+ state.notes.forEach(n => { if(n.date.startsWith(monthKey)) push(n.date, {o:0.5, kind:'note', n, text:`📝 ${n.time?n.time+' ':''}${n.text}`}); });
  const eps = filteredEps();
  eps.forEach(ep => {
   if(isValidDate(ep.depart) && ep.depart.startsWith(monthKey)) push(ep.depart, {o:3, kind:'dep', color:tc(ep.team), text:`✈ 出国 ${ep.name}`});
@@ -623,7 +642,22 @@ function buildDayMap(monthKey){
 function chipHtml(c){
  if(c.kind==='op'){ const it = c.it;
   return `<div class="chip op st-${it.status}${c.cls==='over'?' od':''}" style="--c:${c.color}" data-act="cycle" data-ep="${esc(it.ep.id)}" data-op="${esc(it.op.id)}" title="${esc(c.text)}(${STATUS[it.status]})クリックでステータス切替">${esc(c.text)}</div>`; }
+ if(c.kind==='note') return `<div class="chip note" title="${esc(c.text)}${c.n.by?`(書いた人:${esc(c.n.by)})`:''}">${esc(c.text)}</div>`;
  return `<div class="chip ${c.kind}" ${c.color?`style="--c:${c.color}"`:''} title="${esc(c.text)}">${esc(c.text)}</div>`;
+}
+
+/* 日付詳細の「書き込み」欄:その日のメモの一覧(その場で編集・削除)と、新しく書き込む欄 */
+function notesHtml(date, notes){
+ return notes.map(n => `<div class="note-it"><span class="chip note" style="margin:0">📝</span>
+   <input type="time" class="n-time" data-chg="noteTime" data-id="${esc(n.id)}" value="${esc(n.time)}" title="時刻(任意)">
+   <input class="n-text" data-chg="noteText" data-id="${esc(n.id)}" value="${esc(n.text)}" maxlength="${NOTE_MAX}">
+   <input type="date" class="n-date" data-chg="noteDate" data-id="${esc(n.id)}" value="${esc(n.date)}" title="日付を変えると移動します">
+   ${n.by?`<span class="muted">${esc(n.by)}</span>`:''}
+   <button class="btn sm dng" data-act="noteDel" data-id="${esc(n.id)}">削除</button></div>`).join('') +
+  `<div class="note-add"><b>📝 この日に書き込む</b>
+   <input type="time" id="note-time" title="時刻(任意)">
+   <input class="n-text" id="note-text" maxlength="${NOTE_MAX}" placeholder="例:山田 SRB合格/OPS実施/面談 など自由に">
+   <button class="btn pri sm" data-act="noteAdd" data-d="${date}">書き込む</button></div>`;
 }
 
 const VIEWS = {};
@@ -639,10 +673,10 @@ VIEWS.cal = function(){
  const legend = teams().map(t=>`<span><span class="tdot" style="background:${tc(t)}"></span>${esc(t)}</span>`).join('');
  let detail = '';
  if(ui.selDay && ui.selDay.startsWith(ui.month)){
-  const list = map[ui.selDay] || [];
-  detail = `<div class="card day-detail"><h2>${jpFull(ui.selDay)} の予定</h2>` + (list.length ? list.map(c => c.kind==='op'
+  const list = (map[ui.selDay] || []).filter(c => c.kind!=='note'), notes = state.notes.filter(n => n.date===ui.selDay);
+  detail = `<div class="card day-detail" id="day-detail"><h2>${jpFull(ui.selDay)} の予定</h2>` + notesHtml(ui.selDay, notes) + (list.length ? list.map(c => c.kind==='op'
     ? `<div class="it"><span class="tdot" style="background:${c.color}"></span><b>${esc(c.it.ep.name)}</b>${esc(c.it.op.name)}${mustBadge(c.it.op)}<span class="muted">担当:${esc(c.it.ep.owner||'未設定')}/${opLabel(c.it.op)}${c.it.op.note?'/'+esc(c.it.op.note):''}</span>${c.cls==='over'||c.cls==='soon'?`<span class="badge b-${c.cls}">${CLS_LABEL[c.cls]}</span>`:''}${statusSelect(c.it.ep,c.it.op,c.it.status)}</div>`
-    : `<div class="it">${chipHtml(c)}</div>`).join('') : '<div class="muted">予定はありません</div>') +
+    : `<div class="it">${chipHtml(c)}</div>`).join('') : (notes.length ? '' : '<div class="muted">予定はありません</div>')) +
    `<div class="row" style="margin-top:8px">${state.irCalls.includes(ui.selDay)
      ? `<button class="btn sm" data-act="irDel" data-d="${ui.selDay}">この日のIRコールを取り消す</button>`
      : `<button class="btn sm" data-act="irAddDay" data-d="${ui.selDay}">📞 この日にIRコールを実施した</button>`}
@@ -659,7 +693,7 @@ VIEWS.cal = function(){
     <span class="${perWeek>=3?'ok':'ng'}">${perWeek>=3?'達成ペース':'不足'}</span></span>
   </div>
   <div class="cal">${h}</div>
-  <div class="legend">${legend}<span>|項目クリックでステータス切替(未着手→進行中→完了)・日付クリックで詳細</span><span style="color:var(--red)">赤枠=期限切れ</span></div>
+  <div class="legend">${legend}<span>|項目クリックでステータス切替(未着手→進行中→完了)・日付クリックで詳細</span><span style="color:var(--red)">赤枠=期限切れ</span><span style="color:#6b4e00">📝=書き込み(日付をクリックすると書き込み・編集できます)</span></div>
  </div>${detail}`;
 };
 
@@ -861,6 +895,7 @@ function calEntries(){
  state.jobMeetings.forEach(j => { if(F.team && j.team!==F.team) return; let d = RANGE_START; while(wdOf(d)!==j.weekday) d = addDays(d,1);
   E.push({id:`jm-${j.id}`, date:d, time:j.time||'21:00', title:`job会 ${j.team}`, weekly:true}); });
  state.irCalls.forEach(d => E.push({id:`ir-${d}`, date:d, title:'📞 IRコール'}));
+ state.notes.forEach(n => E.push({id:`note-${n.id}`, date:n.date, time:n.time, title:`📝 ${n.text}`, desc:n.by?`書いた人:${n.by}`:''}));
  return E;
 }
 function endOf(date, time){ const [hh,mm] = time.split(':').map(Number), e = hh*60+mm+60; return {date: e>=1440 ? addDays(date,1) : date, time: pad(Math.floor((e%1440)/60))+':'+pad(e%60)}; }
@@ -900,7 +935,7 @@ async function replaceAll(next){
  if(MODE==='shared'){
   const keep = new Set(next.eps.map(e=>e.id));
   state.eps.filter(e=>!keep.has(e.id)).forEach(e=>removeEp(e.id));
-  state = next; next.eps.forEach(saveEp); saveCfg(); saveIr();
+  state = next; if(!Array.isArray(state.notes)) state.notes = []; next.eps.forEach(saveEp); saveCfg(); saveIr(); saveNotesAll();
  } else { state = next; saveLocal(); }
  ui.repText = null; ui.editId = null; render();
 }
@@ -941,7 +976,12 @@ const ACT = {
  mPrev(){ const i = MONTHS.indexOf(ui.month); if(i>0){ ui.month = MONTHS[i-1]; ui.selDay = null; render(); } },
  mNext(){ const i = MONTHS.indexOf(ui.month); if(i<MONTHS.length-1){ ui.month = MONTHS[i+1]; ui.selDay = null; render(); } },
  mToday(){ ui.month = todayStr().slice(0,7); ui.selDay = todayStr(); render(); },
- day(t){ ui.selDay = t.dataset.d; render(); },
+ day(t){ ui.selDay = t.dataset.d; render(); const dd = document.getElementById('day-detail'); if(dd){ const r = dd.getBoundingClientRect(); if(r.top > innerHeight - 120) dd.scrollIntoView({behavior:'smooth', block:'start'}); } },
+ noteAdd(t){ const text = val('note-text').slice(0, NOTE_MAX); if(!text) return toast('書き込む内容を入力してください');
+  const n = {id:uid(), date:t.dataset.d, time:val('note-time'), text, by:(ME && ME.name) ? ME.name.slice(0, 30) : ''};
+  state.notes = sortNotes([...state.notes, n]); saveNote(n); render(); toast(`${jp(n.date)} に書き込みました`); },
+ async noteDel(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n || !await ask(`「${n.text}」を削除しますか?`, '削除する')) return;
+  state.notes = state.notes.filter(x=>x!==n); removeNote(n.id); render(); },
  cycle(t, e){ e.stopPropagation(); const ep = epById(t.dataset.ep); if(!ep) return; const order = ['todo','doing','done'], s = order[(order.indexOf(getSt(ep,t.dataset.op))+1)%3];
   ui.selDay = (t.closest('.cell') && t.closest('.cell').dataset.d) || ui.selDay; setStatus(ep.id, t.dataset.op, s); toast(`ステータス:${STATUS[s]}`); },
  fClear(){ V.mode = 'all'; F.ep = ''; applyView(); render(); },
@@ -999,13 +1039,16 @@ const ACT = {
  async resetAll(){
   if(MODE==='shared' && !IS_ADMIN) return toast('初期化は管理者だけができます');
   if(!await ask(MODE==='shared' ? '共有データをすべて消して初期設定に戻しますか?全員の画面から渡航者・IRコールが消え、元に戻せません。先に JSON を書き出しておくと安全です。' : 'すべてのデータを消して初期状態に戻しますか?元に戻せません。先に JSON を書き出しておくと安全です。', '初期化する')) return;
-  await replaceAll(MODE==='shared' ? {...defaultConfig(), irCalls:[], eps:[]} : defaultLocalState()); toast('初期化しました');
+  await replaceAll(MODE==='shared' ? {...defaultConfig(), irCalls:[], notes:[], eps:[]} : defaultLocalState()); toast('初期化しました');
  }
 };
 const CHG = {
  async memRole(t){ try { await DB.collection('members').doc(t.dataset.e).update({role: roleOf(t.value)}); toast(t.value==='blocked' ? '利用を止めました' : '権限を変更しました'); } catch(e){ onWriteErr(e); render(); } },
  vTeam(t){ V.team = t.value; F.ep = ''; applyView(); render(); }, vPerson(t){ V.person = t.value; F.ep = ''; applyView(); render(); }, fEp(t){ F.ep = t.value; render(); },
  status(t){ setStatus(t.dataset.ep, t.dataset.op, t.value); },
+ noteText(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n) return; const v = t.value.trim().slice(0, NOTE_MAX); if(!v){ t.value = n.text; return toast('空にはできません(消すときは「削除」を押してください)'); } if(v===n.text) return; n.text = v; saveNote(n); toast('保存しました'); },
+ noteTime(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n) return; n.time = /^\d{2}:\d{2}$/.test(t.value) ? t.value : ''; sortNotes(state.notes); saveNote(n); render(); },
+ noteDate(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n || !isValidDate(t.value) || t.value < '2020-01-01') return; n.date = t.value; sortNotes(state.notes); saveNote(n); ui.selDay = n.date; if(MONTHS.includes(n.date.slice(0,7))) ui.month = n.date.slice(0,7); render(); toast(`${jp(n.date)} に移動しました`); },
  showDone(t){ ui.showDone = t.checked; render(); },
  tlEp(t){ ui.tlEp = t.value; render(); },
  repTeam(t){ ui.repTeam = t.value; ui.repText = genReport(ui.repTeam, ui.repDate); render(); },
@@ -1038,7 +1081,7 @@ document.getElementById('nav').addEventListener('click', e => { const b = e.targ
 document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if(t && ACT[t.dataset.act] && !t.disabled) ACT[t.dataset.act](t, e); });
 document.addEventListener('change', e => { const t = e.target.closest('[data-chg]'); if(t && CHG[t.dataset.chg]) CHG[t.dataset.chg](t, e); });
 document.addEventListener('input', e => { if(e.target && (e.target.id==='f-depart' || e.target.id==='f-ret')) epPreview(); });
-document.addEventListener('keydown', e => { if(e.key==='Enter' && e.target && e.target.id==='old-phrase'){ migrateOld(); return; } if(e.key==='Escape' && document.getElementById('modal').classList.contains('show')) document.getElementById('modal-no').click(); });
+document.addEventListener('keydown', e => { if(e.key==='Enter' && e.target && e.target.id==='old-phrase'){ migrateOld(); return; } if(e.key==='Enter' && !e.isComposing && e.target && e.target.id==='note-text'){ const b = document.querySelector('[data-act=noteAdd]'); if(b) ACT.noteAdd(b); return; } if(e.key==='Escape' && document.getElementById('modal').classList.contains('show')) document.getElementById('modal-no').click(); });
 render();
 initStore();
 }
