@@ -649,13 +649,11 @@ function chipHtml(c){
 /* 日付詳細の「書き込み」欄:その日のメモの一覧(その場で編集・削除)と、新しく書き込む欄 */
 function notesHtml(date, notes){
  return notes.map(n => `<div class="note-it"><span class="chip note" style="margin:0">📝</span>
-   <input type="time" class="n-time" data-chg="noteTime" data-id="${esc(n.id)}" value="${esc(n.time)}" title="時刻(任意)">
    <input class="n-text" data-chg="noteText" data-id="${esc(n.id)}" value="${esc(n.text)}" maxlength="${NOTE_MAX}">
    <input type="date" class="n-date" data-chg="noteDate" data-id="${esc(n.id)}" value="${esc(n.date)}" title="日付を変えると移動します">
    ${n.by?`<span class="muted">${esc(n.by)}</span>`:''}
    <button class="btn sm dng" data-act="noteDel" data-id="${esc(n.id)}">削除</button></div>`).join('') +
   `<div class="note-add"><b>📝 この日に書き込む</b>
-   <input type="time" id="note-time" title="時刻(任意)">
    <input class="n-text" id="note-text" maxlength="${NOTE_MAX}" placeholder="例:山田 SRB合格/OPS実施/面談 など自由に">
    <button class="btn pri sm" data-act="noteAdd" data-d="${date}">書き込む</button></div>`;
 }
@@ -978,7 +976,7 @@ const ACT = {
  mToday(){ ui.month = todayStr().slice(0,7); ui.selDay = todayStr(); render(); },
  day(t){ ui.selDay = t.dataset.d; render(); const dd = document.getElementById('day-detail'); if(dd){ const r = dd.getBoundingClientRect(); if(r.top > innerHeight - 120) dd.scrollIntoView({behavior:'smooth', block:'start'}); } },
  noteAdd(t){ const text = val('note-text').slice(0, NOTE_MAX); if(!text) return toast('書き込む内容を入力してください');
-  const n = {id:uid(), date:t.dataset.d, time:val('note-time'), text, by:(ME && ME.name) ? ME.name.slice(0, 30) : ''};
+  const n = {id:uid(), date:t.dataset.d, time:'', text, by:(ME && ME.name) ? ME.name.slice(0, 30) : ''};
   state.notes = sortNotes([...state.notes, n]); saveNote(n); render(); toast(`${jp(n.date)} に書き込みました`); },
  async noteDel(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n || !await ask(`「${n.text}」を削除しますか?`, '削除する')) return;
   state.notes = state.notes.filter(x=>x!==n); removeNote(n.id); render(); },
@@ -1047,7 +1045,6 @@ const CHG = {
  vTeam(t){ V.team = t.value; F.ep = ''; applyView(); render(); }, vPerson(t){ V.person = t.value; F.ep = ''; applyView(); render(); }, fEp(t){ F.ep = t.value; render(); },
  status(t){ setStatus(t.dataset.ep, t.dataset.op, t.value); },
  noteText(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n) return; const v = t.value.trim().slice(0, NOTE_MAX); if(!v){ t.value = n.text; return toast('空にはできません(消すときは「削除」を押してください)'); } if(v===n.text) return; n.text = v; saveNote(n); toast('保存しました'); },
- noteTime(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n) return; n.time = /^\d{2}:\d{2}$/.test(t.value) ? t.value : ''; sortNotes(state.notes); saveNote(n); render(); },
  noteDate(t){ const n = state.notes.find(x=>x.id===t.dataset.id); if(!n || !isValidDate(t.value) || t.value < '2020-01-01') return; n.date = t.value; sortNotes(state.notes); saveNote(n); ui.selDay = n.date; if(MONTHS.includes(n.date.slice(0,7))) ui.month = n.date.slice(0,7); render(); toast(`${jp(n.date)} に移動しました`); },
  showDone(t){ ui.showDone = t.checked; render(); },
  tlEp(t){ ui.tlEp = t.value; render(); },
